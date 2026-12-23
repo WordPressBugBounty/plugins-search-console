@@ -27,6 +27,8 @@ class Settings {
 		add_filter( 'pre_update_option_search_console', array( $this, 'encrypt_option' ), 10, 2 );
 		add_filter( 'option_search_console', array( $this, 'decrypt_option' ) );
 		add_action( 'wp_head', array( $this, 'add_verification_meta' ), 1 );
+		add_filter( 'user_has_cap', array( $this, 'grant_view_cap' ), 10, 4 );
+		add_filter( 'rest_pre_get_setting', array( $this, 'hide_refresh_token' ), 10, 2 );
 	}
 
 	/**
@@ -48,6 +50,10 @@ class Settings {
 			),
 			'meta'             => array(
 				'type' => 'string',
+			),
+			'roles' => array(
+				'type'  => 'array',
+				'items' => array( 'type' => 'string' ),
 			),
 			'token'            => array(
 				'type'                 => array( 'boolean', 'object' ),
@@ -138,6 +144,10 @@ class Settings {
 			);
 		}
 
+		if ( isset( $input['roles'] ) ) {
+			$sanitized['roles'] = array_values( array_map( 'sanitize_key', (array) $input['roles'] ) );
+		}
+
 		if ( isset( $input['credentials'] ) && is_array( $input['credentials'] ) ) {
 			$sanitized['credentials'] = array(
 				'client_id'     => sanitize_text_field( $input['credentials']['client_id'] ?? '' ),
@@ -159,6 +169,9 @@ class Settings {
 						$sanitized['token'][ $clean_key ] = sanitize_text_field( (string) $value );
 					}
 				}
+				if ( empty( $sanitized['token']['refresh_token'] ) && ! empty( $existing['token']['refresh_token'] ) ) {
+					$sanitized['token']['refresh_token'] = $existing['token']['refresh_token'];
+				}
 			}
 		}
 
@@ -171,7 +184,7 @@ class Settings {
 	 * @return void
 	 */
 	public function maybe_upgrade_option(): void {
-		if ( (int) get_option( 'search_console_db_version', 1 ) >= 4 ) {
+		if ( (int) get_option( 'search_console_db_version', 1 ) >= 2 ) {
 			return;
 		}
 
@@ -234,6 +247,41 @@ class Settings {
 	}
 
 	/**
+	 * Toglie il refresh_token dalla risposta di /wp/v2/settings.
+	 *
+	 * @param mixed  $result Valore già filtrato, o null.
+	 * @param string $name   Nome dell'impostazione.
+	 * @return mixed
+	 */
+	public function hide_refresh_token( $result, $name ) {
+		if ( self::OPTION !== $name ) {
+			return $result;
+		}
+
+		$value = get_option( self::OPTION, self::get_defaults() );
+
+		if ( is_array( $value['token'] ?? null ) ) {
+			unset( $value['token']['refresh_token'] );
+		}
+
+		return $value;
+	}
+
+	public function grant_view_cap( $allcaps, $caps, $args, $user ) {
+		if ( ! in_array( 'search_console', $caps, true ) ) {
+			return $allcaps;
+		}
+
+		$option = get_option( self::OPTION, array() );
+
+		if ( ! empty( $allcaps['manage_options'] ) || array_intersect( $user->roles, $option['roles'] ?? array() ) ) {
+			$allcaps['search_console'] = true;
+		}
+
+		return $allcaps;
+	}
+
+	/**
 	 * Print the Google Search Console verification meta tag on the homepage.
 	 */
 	public function add_verification_meta(): void {
@@ -269,6 +317,7 @@ class Settings {
 			'site'             => '',
 			'siteVerification' => false,
 			'meta'             => '',
+			'roles'            => array(),
 			'token'            => false,
 			'credentials'      => array(
 				'client_id'     => '',

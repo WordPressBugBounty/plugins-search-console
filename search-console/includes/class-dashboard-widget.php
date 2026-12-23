@@ -27,7 +27,7 @@ class Dashboard_Widget {
 	 * @return void
 	 */
 	public function add_widget(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'search_console' ) ) {
 			return;
 		}
 
@@ -57,16 +57,9 @@ class Dashboard_Widget {
 			return;
 		}
 
-		$data = array(
-			'token'        => $option['token'],
-			'nonce'        => wp_create_nonce( 'wp_rest' ),
-			'settings'     => $option,
-			'dashboardUrl' => $dashboard_url,
-		);
-
 		printf(
-			'<div id="gsc-dashboard-widget-root" data-config="%s"></div>',
-			esc_attr( wp_json_encode( $data ) )
+			'<div id="gsc-dashboard-widget-root" data-dashboard-url="%s"></div>',
+			esc_url( $dashboard_url )
 		);
 	}
 }

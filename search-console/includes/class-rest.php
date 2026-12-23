@@ -46,14 +46,12 @@ class Rest {
 	 */
 	public function register(): void {
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
-		add_action( 'init', array( $this, 'oauth_callback' ) );
 	}
 
 	/**
 	 * Register the routes for the objects of the controller.
 	 */
 	public function register_routes() {
-
 		register_rest_route(
 			$this->namespace,
 			'revoke',
@@ -90,6 +88,57 @@ class Rest {
 				'callback'            => array( $this, 'get_tokeninfo' ),
 			)
 		);
+		register_rest_route(
+			$this->namespace,
+			'sites',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'permission_callback' => array( $this, 'permissions_check' ),
+				'callback'            => fn() => $this->google( 'https://www.googleapis.com/webmasters/v3/sites' ),
+			)
+		);
+		register_rest_route(
+			$this->namespace,
+			'verification-token',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'permission_callback' => array( $this, 'permissions_check' ),
+				'args'                => array(
+					'site' => array(
+						'type'     => 'object',
+						'required' => true,
+					),
+				),
+				'callback'            => fn( $request ) => $this->google(
+					'https://www.googleapis.com/siteVerification/v1/token',
+					array(
+						'verificationMethod' => 'META',
+						'site'               => $request['site'],
+					)
+				),
+			)
+		);
+		register_rest_route(
+			$this->namespace,
+			'roles',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'permission_callback' => array( $this, 'permissions_check' ),
+				'callback'            => function () {
+					$roles = array();
+					foreach ( wp_roles()->get_names() as $slug => $name ) {
+						// Gli amministratori hanno sempre accesso.
+						if ( 'administrator' !== $slug ) {
+							$roles[] = array(
+								'slug' => $slug,
+								'name' => translate_user_role( $name ),
+							);
+						}
+					}
+					return $roles;
+				},
+			)
+		);
 	}
 
 	/**
@@ -103,11 +152,13 @@ class Rest {
 		$code  = $request->get_param( 'code' );
 		$token = $this->api->generate_access_key( $code );
 
-		if ( ! is_wp_error( $token ) ) {
-			$this->save_token( $token );
+		if ( is_wp_error( $token ) ) {
 			return $token;
 		}
-		return $token;
+
+		$this->save_token( $token );
+
+		return $this->public_token( $token );
 	}
 
 	/**
@@ -118,14 +169,13 @@ class Rest {
 	 */
 	public function revoke_token( \WP_REST_Request $request ) {
 
-		$token = $request->get_param( 'token' );
-		$revoke = $this->api->revoke_token( $token );
-
 		$option = get_option( $this->option_key );
-		$option['token'] = false;
-		update_option( 'search_console', $option );
+		$revoke = $this->api->revoke_token( $option['token'] ?? '' );
 
-		return new \WP_REST_Response( $revoke );
+		$option['token'] = false;
+		update_option( $this->option_key, $option );
+
+		return rest_ensure_response( $revoke );
 	}
 
 	/**
@@ -144,7 +194,7 @@ class Rest {
 			return new \WP_Error( 'missing_refresh_token', 'Token non trovato', array( 'status' => 401 ) );
 		}
 
-		return rest_ensure_response( $token );
+		return rest_ensure_response( $this->public_token( $token ) );
 	}
 
 
@@ -186,13 +236,62 @@ class Rest {
 	}
 
 	/**
-	 * Render the oauthcallback
+	 * Request to Google API
+	 *
+	 * @param string     $url  The url.
+	 * @param array|null $body The body of request.
+	 * @return array
 	 */
-	public function oauth_callback() {
-		$this->api = new \Search_Console\Api();
-		if ( filter_input( INPUT_GET, 'sc-oauth2callback' ) ) {
-			$this->api->exchange_token();
-			wp_die();
+	private function google( string $url, ?array $body = null ) {
+		$token = $this->api->get_access_token();
+		if ( is_wp_error( $token ) ) {
+			return $token;
 		}
+		if ( ! $token ) {
+			return new \WP_Error( 'gsc_no_token', __( 'Google account not connected.', 'search-console' ), array( 'status' => 400 ) );
+		}
+
+		$args = array(
+			'method'  => null === $body ? 'GET' : 'POST',
+			'timeout' => 20,
+			'headers' => array(
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'application/json',
+			),
+		);
+		if ( null !== $body ) {
+			$args['body'] = wp_json_encode( $body );
+		}
+
+		$response = wp_remote_request( $url, $args );
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$status = wp_remote_retrieve_response_code( $response );
+		$data   = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( 200 !== $status ) {
+			return new \WP_Error(
+				'gsc_api_error',
+				$data['error']['message'] ?? __( 'Google API error.', 'search-console' ),
+				array( 'status' => 502 )
+			);
+		}
+
+		return rest_ensure_response( $data );
+	}
+
+	/**
+	 * Campi del token che possono arrivare al browser.
+	 *
+	 * @param array $token The token.
+	 * @return array
+	 */
+	private function public_token( array $token ): array {
+		return array_intersect_key(
+			$token,
+			array_flip( array( 'access_token', 'expires_in', 'created_at', 'scope', 'id_token' ) )
+		);
 	}
 }

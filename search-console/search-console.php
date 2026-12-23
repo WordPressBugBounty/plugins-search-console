@@ -5,7 +5,7 @@
  * Plugin Name:    Search Console
  * Plugin URI:     https://www.francescopepe.com/
  * Description:    This plugin displays your Google Search Console Analytics data inside your WordPress.
- * Version:        4.0.0
+ * Version:        4.0.1
  * Author:         Tropicalista
  * Author URI:     https://www.francescopepe.com
  * License:        GPL-2.0+
@@ -23,6 +23,7 @@ add_action(
 	function () {
 		( new \Search_Console\Settings() )->register();
 		( new \Search_Console\Rest() )->register();
+		( new \Search_Console\Query() )->register();
 		( new \Search_Console\Admin() )->register();
 		( new \Search_Console\Dashboard_Widget() )->register();
 		( new \Search_Console\Posts_Columns() )->register();
@@ -35,7 +36,7 @@ add_action(
 function search_console_activate() {
 
 	$plugin_data    = get_plugin_data( __FILE__ );
-	$version        = get_option( 'serach_console_version', false );
+	$version        = get_option( 'search_console_version', false );
 	$plugin_version = $version ? $version : $plugin_data['Version'];
 
 	if ( version_compare( $plugin_version, '2.6.0', '<' ) ) {
@@ -44,7 +45,7 @@ function search_console_activate() {
 		delete_option( 'searchconsole_token' );
 	}
 
-	update_option( 'search_console_version', $plugin_version );
+	update_option( 'search_console_version', $plugin_data['Version'] );
 
 	$administrator_role = get_role( 'administrator' );
 
