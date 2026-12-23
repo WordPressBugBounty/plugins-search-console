@@ -3,6 +3,7 @@
  * Encryption class
  *
  * @package Search_Console
+ * @since 4.0.0
  */
 
 namespace Search_Console;

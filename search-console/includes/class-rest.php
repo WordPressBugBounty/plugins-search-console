@@ -3,61 +3,50 @@
  * Rest class
  *
  * @package Search_Console
+ * @since 4.0.0
  */
 
-namespace Search_Console\Rest;
+namespace Search_Console;
 
 /**
  * REST_SETTINGS Handler
  */
-class Token {
+class Rest {
 
 	/**
 	 * Namespace.
 	 *
 	 * @var $namespace string.
 	 */
-	private $namespace = 'searchconsole/v1';
+	private $namespace = 'search-console/v1';
 
 	/**
-	 * Default client id.
+	 * Option key.
 	 *
-	 * @var $token_key  string.
+	 * @var $option_key  string.
 	 */
-	private $token_key = 'search_console';
+	private $option_key = 'search_console';
 
 	/**
 	 * Api SDK.
 	 *
 	 * @var $api Search_Console\Api.
 	 */
-	private $api;
+	private Api $api;
 
 	/**
 	 * Constructor.
 	 */
 	public function __construct() {
-		$this->api = new \Search_Console\Api();
-		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
-		add_action( 'init', array( $this, 'oauth_callback' ) );
+		$this->api = new Api();
 	}
 
 	/**
-	 * Class instance.
-	 *
-	 * @access private
-	 * @var $instance Class instance.
+	 * Register the REST and OAuth hooks.
 	 */
-	private static $instance;
-
-	/**
-	 * Initiator
-	 */
-	public static function get_instance() {
-		if ( ! isset( self::$instance ) ) {
-			self::$instance = new self();
-		}
-		return self::$instance;
+	public function register(): void {
+		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
+		add_action( 'init', array( $this, 'oauth_callback' ) );
 	}
 
 	/**
@@ -85,11 +74,11 @@ class Token {
 		);
 		register_rest_route(
 			$this->namespace,
-			'credentials',
+			'token',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
 				'permission_callback' => array( $this, 'permissions_check' ),
-				'callback'            => array( $this, 'get_credentials' ),
+				'callback'            => array( $this, 'get_token' ),
 			)
 		);
 		register_rest_route(
@@ -104,12 +93,12 @@ class Token {
 	}
 
 	/**
-	 * Get credentials.
+	 * Get token.
 	 *
 	 * @param \WP_REST_Request $request Full data about the request.
 	 * @return $token.
 	 */
-	public function get_credentials( \WP_REST_Request $request ) {
+	public function get_token( \WP_REST_Request $request ) {
 
 		$code  = $request->get_param( 'code' );
 		$token = $this->api->generate_access_key( $code );
@@ -132,6 +121,10 @@ class Token {
 		$token = $request->get_param( 'token' );
 		$revoke = $this->api->revoke_token( $token );
 
+		$option = get_option( $this->option_key );
+		$option['token'] = false;
+		update_option( 'search_console', $option );
+
 		return new \WP_REST_Response( $revoke );
 	}
 
@@ -141,23 +134,19 @@ class Token {
 	 * @return $token.
 	 */
 	public function refresh_token() {
+		$token = $this->api->get_access_token( true );
 
-		$options = get_option( $this->token_key );
-
-		$token = $options['token'];
-
-		// It's expired so we have to re-issue again.
-		$response = $this->api->refresh_token( $token );
-
-		if ( ! empty( $response['error'] ) ) {
-			return new \WP_Error( 401, $response );
+		if ( is_wp_error( $token ) ) {
+			return $token; // Automatically returns 401 with 'google_token_revoked' to React.
 		}
 
-		$newToken = array_merge( $token, $response );
-		$this->save_token( $newToken );
+		if ( ! $token ) {
+			return new \WP_Error( 'missing_refresh_token', 'Token non trovato', array( 'status' => 401 ) );
+		}
 
-		return $newToken;
+		return rest_ensure_response( $token );
 	}
+
 
 	/**
 	 * Store token in DB.
@@ -167,11 +156,11 @@ class Token {
 	private function save_token( $token ) {
 
 		$token['created_at'] = time();
-		$option = get_option( $this->token_key );
+		$option = get_option( $this->option_key );
 
 		$option['token'] = $token;
 
-		update_option( $this->token_key, $option );
+		update_option( $this->option_key, $option );
 	}
 
 
@@ -207,4 +196,3 @@ class Token {
 		}
 	}
 }
-\Search_Console\Rest\Token::get_instance();
